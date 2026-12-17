@@ -1,0 +1,4 @@
+[tasks."rust-xcframework:build"]
+description = "Build arm64 CGotaTun.xcframework.zip from core/; macOS only"
+tools = { rust = "1.100.0" }
+file = ".config/mise/scripts/xcframework/rust-build.sh"

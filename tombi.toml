@@ -1,0 +1,24 @@
+# TOML lint and format rules, checked by `mise run lint:toml` and `mise run format:toml`.
+toml-version = "v1.0.0"
+
+[files]
+exclude = [".build/**"]
+
+[format.rules]
+indent-width = 2
+line-width = 100
+
+[lint.rules]
+dotted-keys-out-of-order = "error"
+key-empty = "error"
+tables-out-of-order = "error"
+
+[schema.format.rules]
+array-values-order.enabled = false
+table-keys-order.enabled = false
+
+# The Copier template owns the formatting layout of the files it renders,
+# while `mise run lint:toml` still checks them.
+[[overrides]]
+files.include = [".miserc.toml", "committed.toml", "mise.dev.toml"]
+format.enabled = false

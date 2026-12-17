@@ -1,0 +1,64 @@
+name: Rust XCFramework
+
+# Builds core/ for aarch64-apple-darwin
+# with MACOSX_DEPLOYMENT_TARGET=26.0 into CGotaTun.xcframework.zip.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A draft run gets a group of its own, so it never cancels the ready run.
+  group: >-
+    rust-xcframework-${{ github.event_name }}-${{ github.event.pull_request.number ||
+    github.ref_name }}${{ github.event.pull_request.draft && '-draft' || '' }}
+  cancel-in-progress: true
+
+env:
+  # The CI profile; local work loads dev from .miserc.toml, which CI never does.
+  MISE_ENV: ci
+  MACOSX_DEPLOYMENT_TARGET: "26.0"
+
+jobs:
+  build:
+    name: Build (aarch64-apple-darwin)
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: xcode-27
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # The mise action exchanges the job's token for the release mirror's.
+      id-token: write
+    steps:
+      - name: Check out the commit
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Install mise
+        timeout-minutes: 5
+        uses: victor-software-house/actions/mise@cb4bd4f24b78e3ad30da6667d6d59d87f99d2598 # main, 2026-12-15
+        with:
+          mirror-url: ${{ secrets.RELEASE_MIRROR_URL }}
+          mirror-key: ${{ secrets.RELEASE_MIRROR_CI_KEY }}
+          version: 2026.12.7
+          install: "false"
+          cache: "false"
+      - name: Build the Rust XCFramework
+        timeout-minutes: 20
+        # Quoted: ":::" contains ": ", which YAML reads as a mapping.
+        run: "mise run rust-xcframework:build"
+      - name: Upload the XCFramework
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-xcframework
+          path: |
+            build/core/CGotaTun.xcframework.zip
+            build/core/checksum.txt
+            build/core/size.txt
+          if-no-files-found: error

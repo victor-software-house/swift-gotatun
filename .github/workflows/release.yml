@@ -1,0 +1,48 @@
+name: Release
+
+# Every push to the default branch runs verctl's release workflow.
+# It releases the version commit of a merged Version PR.
+# It also opens or updates the Version PR.
+# Jobs of this repository's own go below the verctl job.
+#
+# verctl plans only on the default branch.
+# release:check in mise.toml runs the same ver task in CI before a merge.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+# The jobs this repository adds below read this env.
+# A reusable workflow does not inherit it, so the verctl job sets its own.
+env:
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+  # The CI profile; local work loads dev from .miserc.toml, which CI never does.
+  MISE_ENV: ci
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  verctl:
+    name: verctl
+    uses: victor-software-house/verctl/.github/workflows/release.yml@68dbb6b9cf27414698abe19dad4211f3178f1407 # v0.10.0-rc.12
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+      attestations: write
+    with:
+      publish: ${{ github.event_name == 'push' }}
+      version-pr: ${{ github.event_name == 'push' }}
+      mise-version: 2026.12.7
+      runner: '["ubuntu-26.04"]'
+    secrets:
+      app-client-id: ${{ secrets.CHANGESET_VERSION_APP_CLIENT_ID }}
+      app-private-key: ${{ secrets.CHANGESET_VERSION_APP_PRIVATE_KEY }}
+      release-mirror-url: ${{ secrets.RELEASE_MIRROR_URL }}
+      release-mirror-ci-key: ${{ secrets.RELEASE_MIRROR_CI_KEY }}

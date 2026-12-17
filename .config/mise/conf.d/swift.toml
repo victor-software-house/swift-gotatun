@@ -1,0 +1,32 @@
+[task_templates."swift:testing"]
+usage = '''
+flag "--filter <regex>" env="SWIFT_TEST_FILTER" help="Include test identifiers matching regex"
+flag "--skip <regex>" env="SWIFT_TEST_SKIP" help="Skip test identifiers matching regex"
+'''
+tools = { nushell = "0.117.0" }
+file = ".config/mise/scripts/swift/test.nu"
+
+[tasks."swift:build"]
+description = "Build the Swift package"
+run = "swift build -Xswiftc -enable-incremental-file-hashing"
+
+[tasks."swift:test"]
+description = "Run the Swift tests"
+extends = "swift:testing"
+
+[tasks."swift:lint"]
+description = "Check Swift formatting and lint rules"
+file = ".config/mise/scripts/swift/lint.sh"
+
+[tasks."swift:format"]
+description = "Format Swift sources in place"
+file = ".config/mise/scripts/swift/format.sh"
+
+[tasks."swift:docs"]
+description = "Build the DocC archive with warnings as errors"
+file = ".config/mise/scripts/swift/docs.sh"
+
+[tasks."swift:api"]
+description = "Compare the public Swift API against the committed baseline"
+tools = { nushell = "0.117.0" }
+file = ".config/mise/scripts/swift/api.nu"

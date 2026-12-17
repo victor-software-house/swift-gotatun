@@ -1,0 +1,260 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+# Each job declares the permissions it needs.
+permissions:
+  contents: read
+
+concurrency:
+  # A draft run gets a group of its own, so it never cancels the ready run.
+  group: >-
+    ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number ||
+    github.ref_name }}${{ github.event.pull_request.draft && '-draft' || '' }}
+  cancel-in-progress: true
+
+env:
+  # Tests that create git repositories get main as their first branch,
+  # whatever the runner image's git defaults to.
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+  # The CI profile; local work loads dev from .miserc.toml, which CI never does.
+  MISE_ENV: ci
+
+jobs:
+  # Whether a pull request changes anything the build reads. Documentation is
+  # the root's Markdown files, docs/, and openspec/. A documentation file
+  # still counts as a build input when a Swift source names its path.
+  changes:
+    name: Changes
+    # It runs on a pull request and a merge group.
+    # A merge group compares its head with its base, so a group of
+    # documentation-only pull requests skips the build in the queue too.
+    # It runs the repository checks instead.
+    if: >-
+      ${{ !github.event.pull_request.draft && github.event_name != 'push'
+      && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+      build: ${{ steps.scope.outputs.build }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull request needs HEAD^1 to inspect manifest diffs.
+          # A merge group diffs with git from its base commit, so a private
+          # repository's checkout takes the whole history there.
+          # The '0' is a string, so the || does not drop it.
+          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
+      - name: Decide whether to build
+        id: scope
+        uses: victor-software-house/actions/build-scope@cb4bd4f24b78e3ad30da6667d6d59d87f99d2598 # main, 2026-12-15
+        with:
+          swift: true
+
+  build:
+    name: Build and test
+    needs: changes
+    # A documentation-only pull request or merge group skips the build, and
+    # the checks job below runs the repository checks instead.
+    # The Changes job is skipped on a push and a dispatch, and its output is
+    # then empty. The build therefore runs there, and when Changes itself
+    # failed.
+    if: >-
+      ${{ !cancelled() && !github.event.pull_request.draft
+      && needs.changes.outputs.build != 'false' }}
+    runs-on: xcode-27
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # A check:versions task reads a pull request that changes a manifest
+      # version, to tell a version pull request apart from a hand edit.
+      pull-requests: read
+      # The mise action exchanges the job's token for the release mirror's.
+      id-token: write
+    env:
+      # The Xcode of the macOS image, from the label table. A version the image
+      # lacks fails the first step, which names its path.
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - name: Show the Xcode and Swift versions
+        run: |
+          xcodebuild -version
+          swift --version
+      - name: Check out repository
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The build cache restore searches HEAD and its first parents.
+          fetch-depth: 50
+      - name: Install locked tools
+        timeout-minutes: 5
+        uses: victor-software-house/actions/mise@cb4bd4f24b78e3ad30da6667d6d59d87f99d2598 # main, 2026-12-15
+        with:
+          mirror-url: ${{ secrets.RELEASE_MIRROR_URL }}
+          mirror-key: ${{ secrets.RELEASE_MIRROR_CI_KEY }}
+          version: 2026.12.7
+          # Only a run on the default branch writes the tools cache, as with
+          # the build caches below.
+          # A pull request or a merge group adds no entry of its own.
+          cache_save: >-
+            ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      # The key names the toolchain: the Swift of the runner's Xcode on macOS,
+      # or the one mise installs. The first line of swift --version carries the
+      # compiler's build, so a cache never crosses toolchains.
+      - name: Read the Swift version
+        id: toolchain
+        shell: bash
+        run: |
+          version=$(mise x -- swift --version 2>&1 | head -n 1 | tr -c 'A-Za-z0-9.' '-')
+          {
+            echo "version=$version"
+            echo "scope=swift-$RUNNER_OS-$RUNNER_ARCH-$version"
+          } >>"$GITHUB_OUTPUT"
+      # .build contains the dependency repositories, checkouts, and build
+      # products. SwiftPM's global repository cache duplicates .build/repositories
+      # and adds hundreds of megabytes of archive overhead, so only .build is
+      # cached.
+      #
+      # It lives in the organization's R2 build cache, as one archive for each
+      # commit within the toolchain's scope. A merge group, or a push to the
+      # default branch, saves the archive of its commit, which the default
+      # branch then has.
+      #
+      # Every run restores the archive of the nearest of HEAD and its first
+      # parents. The build it restores is then a few merges behind its base at
+      # most.
+      #
+      # The release mirror signs the credentials for the job's OIDC token.
+      # They are read-write for a merge group or a push to the default branch,
+      # and read-only otherwise. A job without them, such as a fork's pull
+      # request, builds cold.
+      - name: Get the build cache credentials
+        id: build_cache_credentials
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: victor-software-house/actions/r2-credentials@cb4bd4f24b78e3ad30da6667d6d59d87f99d2598 # main, 2026-12-15
+        with:
+          endpoint: ${{ secrets.RELEASE_MIRROR_URL }}
+          key: ${{ secrets.RELEASE_MIRROR_CI_KEY }}
+          ttl-minutes: 10
+      - name: Restore the build cache
+        id: build_cache
+        if: steps.build_cache_credentials.outputs.mode != ''
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: victor-software-house/actions/build-cache/restore@cb4bd4f24b78e3ad30da6667d6d59d87f99d2598 # main, 2026-12-15
+        with:
+          path: .build
+          scope: ${{ steps.toolchain.outputs.scope }}
+          depth: 50
+      # The tasks run code that no review covers, such as a dependency's build
+      # plugin, so they run without the credentials. Only the restore runs
+      # between the exchange and the drop.
+      #
+      # A drop is not isolation: a task can still ask the mirror with the job's
+      # OIDC token, or rewrite the actions the save runs. That risk is accepted,
+      # since only a merge group whose tasks all passed saves, for a commit
+      # about to land.
+      - name: Drop the build cache credentials
+        if: steps.build_cache_credentials.outputs.mode != ''
+        uses: victor-software-house/actions/r2-credentials@cb4bd4f24b78e3ad30da6667d6d59d87f99d2598 # main, 2026-12-15
+        with:
+          drop: true
+      - name: Run check
+        timeout-minutes: 15
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: mise run check
+      # Only a merge group or a push to the default branch gets read-write
+      # credentials. No archive that another run restores therefore comes from
+      # unreviewed code. The step below exchanges the token again only once
+      # every task passed, so no task has them.
+      - name: Get the build cache credentials to save
+        id: build_cache_write
+        if: steps.build_cache_credentials.outputs.mode == 'read-write'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: victor-software-house/actions/r2-credentials@cb4bd4f24b78e3ad30da6667d6d59d87f99d2598 # main, 2026-12-15
+        with:
+          endpoint: ${{ secrets.RELEASE_MIRROR_URL }}
+          key: ${{ secrets.RELEASE_MIRROR_CI_KEY }}
+          ttl-minutes: 15
+      - name: Save the build cache
+        id: build_cache_save
+        if: steps.build_cache_write.outputs.mode == 'read-write'
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: victor-software-house/actions/build-cache/save@cb4bd4f24b78e3ad30da6667d6d59d87f99d2598 # main, 2026-12-15
+        with:
+          path: .build
+          scope: ${{ steps.toolchain.outputs.scope }}
+
+  # A documentation-only change skips the build, and the repository checks that
+  # its task runs with it. This job gives such a change every repository check
+  # on the light runner, without the native build. It runs exactly when the
+  # build is skipped.
+  checks:
+    name: Repository checks
+    needs: changes
+    if: >-
+      ${{ !cancelled() && !github.event.pull_request.draft
+      && needs.changes.outputs.build == 'false' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # The mise action exchanges the job's token for the release mirror's.
+      id-token: write
+    steps:
+      - name: Check out repository
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # mise installs each task's tools as the task runs.
+      - name: Install mise
+        timeout-minutes: 5
+        uses: victor-software-house/actions/mise@cb4bd4f24b78e3ad30da6667d6d59d87f99d2598 # main, 2026-12-15
+        with:
+          mirror-url: ${{ secrets.RELEASE_MIRROR_URL }}
+          mirror-key: ${{ secrets.RELEASE_MIRROR_CI_KEY }}
+          version: 2026.12.7
+          install: "false"
+          # Only a run on the default branch writes the tools cache, as in the
+          # build.
+          cache_save: >-
+            ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      - name: Run check:repo
+        run: mise run check:repo
+
+  # The one check a ruleset requires: it reports on every pull request and
+  # merge queue run. It fails when the build or the repository checks failed or
+  # were cancelled. A job skipped by its own condition counts as passing, as the
+  # build does on a documentation-only pull request.
+  verify:
+    name: Verify
+    needs: [changes, build, checks]
+    if: ${{ always() && !github.event.pull_request.draft }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 2
+    # Reads this run and its newer runs.
+    permissions:
+      actions: read
+    steps:
+      - uses: victor-software-house/actions/verify-jobs@cb4bd4f24b78e3ad30da6667d6d59d87f99d2598 # main, 2026-12-15
+        with:
+          needs: ${{ toJSON(needs) }}
+          jobs: "build checks"

@@ -1,0 +1,57 @@
+# Changes here will be overwritten by Copier; edit with `copier update --data`.
+_commit: v0.0.236
+_src_path: https://github.com/victor-software-house/templates.git
+build_os: macos
+ci_extra_tasks: []
+ci_runner: github-hosted
+ci_secrets: []
+ci_submodules: none
+default_branch: main
+generated_paths: []
+github_owner: victor-software-house
+layer: whole
+linux_image: ubuntu-26.04
+macos_deployment_target: '26.0'
+macos_image: macos-27
+merge_queue: false
+merge_queue_cancel_lower: true
+mise_experimental: false
+pieces:
+- hooks
+- lint_markdown
+- lint_toml
+- lint_typos
+- lint_shell
+- lint_prose
+- ci
+- drift_check
+- rust_xcframework
+- swift_tasks
+- swift_settings
+- swift_release
+pieces_extra:
+- lint_workflows
+platforms:
+- linux-x64
+- macos-arm64
+project: swift-package
+prose_fail_level: error
+repository: victor-software-house/swift-gotatun
+repository_visibility: public
+rust_version: 1.100.0
+rust_xcframework_dir: core
+rust_xcframework_module: CGotaTun
+swift_version: ''
+verify_tasks: []
+verify_timeout: 15
+workflow_policy:
+- drafts
+- concurrency
+- labels
+- permissions
+- pins
+- mise_env
+- macos_signing
+- mise_pins
+workflow_policy_namespaces: []
+xcframework_extra_tasks: []

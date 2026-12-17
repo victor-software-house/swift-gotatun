@@ -1,0 +1,6 @@
+.build/
+.swiftpm/
+build/
+core/target/
+*.xcuserstate
+.DS_Store
