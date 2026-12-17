@@ -64,7 +64,7 @@ jobs:
           swift: true
 
   build:
-    name: Build and test
+    name: ${{ matrix.task.name || matrix.task.task || matrix.task }}
     needs: changes
     # A documentation-only pull request or merge group skips the build, and
     # the checks job below runs the repository checks instead.
@@ -74,7 +74,18 @@ jobs:
     if: >-
       ${{ !cancelled() && !github.event.pull_request.draft
       && needs.changes.outputs.build != 'false' }}
-    runs-on: xcode-27
+    strategy:
+      # In a pull request or merge group, a failed entry cancels the others.
+      # Verify then fails at once, and a merge queue drops its entry without
+      # waiting for the slowest job. A run on the default branch keeps going,
+      # so the entries that save the build caches still save them.
+      fail-fast: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+      matrix:
+        task:
+          - task: swift:test
+            name: "Linux tests"
+            runner: "ubuntu-26.04"
+    runs-on: ${{ matrix.task.runner || 'xcode-27' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -83,13 +94,13 @@ jobs:
       pull-requests: read
       # The mise action exchanges the job's token for the release mirror's.
       id-token: write
-    env:
-      # The Xcode of the macOS image, from the label table. A version the image
-      # lacks fails the first step, which names its path.
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - name: Show the Xcode and Swift versions
+        if: runner.os == 'macOS'
+        shell: bash
         run: |
+          echo "DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer" >>"$GITHUB_ENV"
+          export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
           xcodebuild -version
           swift --version
       - name: Check out repository
@@ -173,18 +184,28 @@ jobs:
         uses: victor-software-house/actions/r2-credentials@cb4bd4f24b78e3ad30da6667d6d59d87f99d2598 # main, 2026-12-15
         with:
           drop: true
-      - name: Run check
+      - name: Verify
         timeout-minutes: 15
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: mise run check
+          VERIFY_TASK: ${{ matrix.task.task || matrix.task }}
+        shell: bash
+        run: |
+          if [ -z "$VERIFY_TASK" ] || [ "$VERIFY_TASK" = "Object" ]; then
+            echo "::error::verify_tasks entry requires a non-empty task" >&2
+            exit 1
+          fi
+          mise run "$VERIFY_TASK"
       # Only a merge group or a push to the default branch gets read-write
       # credentials. No archive that another run restores therefore comes from
       # unreviewed code. The step below exchanges the token again only once
       # every task passed, so no task has them.
       - name: Get the build cache credentials to save
         id: build_cache_write
-        if: steps.build_cache_credentials.outputs.mode == 'read-write'
+        if: >-
+          ${{ steps.build_cache_credentials.outputs.mode == 'read-write'
+          && (matrix.task.name || matrix.task.task || matrix.task)
+          == 'Linux tests' }}
         continue-on-error: true
         timeout-minutes: 2
         uses: victor-software-house/actions/r2-credentials@cb4bd4f24b78e3ad30da6667d6d59d87f99d2598 # main, 2026-12-15

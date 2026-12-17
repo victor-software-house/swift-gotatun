@@ -41,8 +41,11 @@ repository_visibility: public
 rust_version: 1.100.0
 rust_xcframework_dir: core
 rust_xcframework_module: CGotaTun
-swift_version: ''
-verify_tasks: []
+swift_version: 6.4.3
+verify_tasks:
+-   name: Linux tests
+    runner: ubuntu-26.04
+    task: swift:test
 verify_timeout: 15
 workflow_policy:
 - drafts

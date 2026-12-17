@@ -86,6 +86,7 @@ jobs:
         mise.ci.toml
         mise.dev.toml
         mise.hooks.toml
+        mise.linux.toml
         mise.toml
         oxlint.config.ts
         rust-toolchain.toml
