@@ -36,7 +36,7 @@ printf 'module CGotaTunLinux {\n  header "CGotaTun.h"\n  export *\n}\n' >"$bundl
 
 gnu_variant='{"path":"x86_64-unknown-linux-gnu/libCGotaTun.a","supportedTriples":["x86_64-unknown-linux-gnu"],"staticLibraryMetadata":{"headerPaths":["include"],"moduleMapPath":"include/module.modulemap"}}'
 if [ "$have_musl" = "1" ]; then
-  musl_variant='{"path":"x86_64-unknown-linux-musl/libCGotaTun.a","supportedTriples":["x86_64-unknown-linux-musl"],"staticLibraryMetadata":{"headerPaths":["include"],"moduleMapPath":"include/module.modulemap"}}'
+  musl_variant='{"path":"x86_64-unknown-linux-musl/libCGotaTun.a","supportedTriples":["x86_64-unknown-linux-musl","x86_64-swift-linux-musl"],"staticLibraryMetadata":{"headerPaths":["include"],"moduleMapPath":"include/module.modulemap"}}'
   variants="$gnu_variant,$musl_variant"
 else
   variants="$gnu_variant"
