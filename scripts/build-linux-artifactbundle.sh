@@ -17,16 +17,27 @@ rm -rf "$bundle" "$out/CGotaTunLinux.artifactbundle.zip"
 mkdir -p "$bundle/include" "$bundle/x86_64-unknown-linux-gnu"
 
 cd "$crate_dir"
+export AWS_LC_SYS_NO_JITTER_ENTROPY=1
+export CFLAGS_x86_64_unknown_linux_gnu=-fno-sanitize=undefined
+export CFLAGS_x86_64_unknown_linux_musl=-fno-sanitize=undefined
 cargo build --release --locked --target x86_64-unknown-linux-gnu
-cp "$crate_dir/target/x86_64-unknown-linux-gnu/release/libCGotaTun.a" \
-  "$bundle/x86_64-unknown-linux-gnu/libCGotaTun.a"
+gnu_archive="$crate_dir/target/x86_64-unknown-linux-gnu/release/libCGotaTun.a"
+if nm -u "$gnu_archive" | grep -Eq '(__ubsan_|__asan_)'; then
+  echo "x86_64-unknown-linux-gnu archive references sanitizer symbols" >&2
+  exit 1
+fi
+cp "$gnu_archive" "$bundle/x86_64-unknown-linux-gnu/libCGotaTun.a"
 
 have_musl=0
 if command -v rustup >/dev/null 2>&1 && rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1; then
   if cargo build --release --locked --target x86_64-unknown-linux-musl; then
+    musl_archive="$crate_dir/target/x86_64-unknown-linux-musl/release/libCGotaTun.a"
+    if nm -u "$musl_archive" | grep -Eq '(__ubsan_|__asan_)'; then
+      echo "x86_64-unknown-linux-musl archive references sanitizer symbols" >&2
+      exit 1
+    fi
     mkdir -p "$bundle/x86_64-unknown-linux-musl"
-    cp "$crate_dir/target/x86_64-unknown-linux-musl/release/libCGotaTun.a" \
-      "$bundle/x86_64-unknown-linux-musl/libCGotaTun.a"
+    cp "$musl_archive" "$bundle/x86_64-unknown-linux-musl/libCGotaTun.a"
     have_musl=1
   fi
 fi
