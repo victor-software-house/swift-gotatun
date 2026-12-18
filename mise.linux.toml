@@ -1,0 +1,8 @@
+# mise loads this file on Linux only (auto_env in .miserc.toml).
+[settings.swift]
+# Match the CI Linux image so mise lock writes the same distro entry from macOS and Linux.
+platform = "ubuntu26.04"
+
+[tools]
+# Builds and tests the Swift package on Linux (CI). On macOS, Swift comes with Xcode.
+swift = "6.4.3"

@@ -1,4 +1,6 @@
 # Local work loads the dev profile by default. CI never loads it: workflows
 # set MISE_ENV=ci, or ci,release for release jobs.
 env = ["dev"]
+# auto_env loads platform files such as mise.linux.toml on the matching OS only.
+auto_env = true
 env_conf_d = true
