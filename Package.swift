@@ -26,8 +26,8 @@ let package = Package(
         ),
         .binaryTarget(
             name: "CGotaTunLinux",
-            url: "https://github.com/victor-software-house/swift-gotatun/releases/download/core-94c1b5310ac7-musl/CGotaTunLinux.artifactbundle.zip",
-            checksum: "1877c008c2f7287f394358d9c87a662b39342c4b1d1f7f8d0f1682d89f1ac604"
+            url: "https://github.com/victor-software-house/swift-gotatun/releases/download/core-94c1b5310ac7-musl2/CGotaTunLinux.artifactbundle.zip",
+            checksum: "677f9d6fe0bc7f2ba221ea14d83b619d87fa6274c186c0d60b32f1f031d33d6e"
         ),
         .target(
             name: "GotaTun",

@@ -1,0 +1,208 @@
+name: Linux Artifactbundle
+
+# Builds core/ for Linux x86_64 and aarch64 (glibc and musl) on native Ubuntu
+# runners without UBSan instrumentation and packages CGotaTunLinux.artifactbundle.zip.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - core/**
+      - scripts/build-linux-artifactbundle.sh
+      - .github/workflows/linux-artifactbundle.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A draft run gets a group of its own, so it never cancels the ready run.
+  group: >-
+    linux-artifactbundle-${{ github.event_name }}-${{ github.event.pull_request.number ||
+    github.ref_name }}${{ github.event.pull_request.draft && '-draft' || '' }}
+  cancel-in-progress: true
+
+env:
+  # The CI profile; local work loads dev from .miserc.toml, which CI never does.
+  MISE_ENV: ci
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+          - arch: aarch64
+            runner: ubuntu-26.04-arm
+    steps:
+      - name: Check out the commit
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Set up musl C toolchain
+        timeout-minutes: 5
+        uses: victor-software-house/actions/musl-tools@304c351421c67a86755ac77403291e89f83dc6aa # main, 2026-12-18
+        with:
+          triple: ${{ matrix.arch }}-unknown-linux-musl
+      - name: Install build dependencies and kernel UAPI headers
+        timeout-minutes: 5
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update --quiet
+          sudo apt-get install --yes --quiet --no-install-recommends cmake clang binutils linux-libc-dev
+          musl_inc="/usr/include/${ARCH}-linux-musl"
+          if [ -d "$musl_inc" ]; then
+            for dir in linux asm-generic; do
+              if [ ! -e "$musl_inc/$dir" ] && [ -d "/usr/include/$dir" ]; then
+                sudo ln -s "/usr/include/$dir" "$musl_inc/$dir"
+              fi
+            done
+            if [ ! -e "$musl_inc/asm" ] && [ -d "/usr/include/${ARCH}-linux-gnu/asm" ]; then
+              sudo ln -s "/usr/include/${ARCH}-linux-gnu/asm" "$musl_inc/asm"
+            fi
+          fi
+      - name: Install Rust 1.100.0
+        timeout-minutes: 10
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup target add --toolchain 1.100.0 "${ARCH}-unknown-linux-gnu" "${ARCH}-unknown-linux-musl"
+      - name: Build glibc and musl static archives
+        timeout-minutes: 20
+        env:
+          ARCH: ${{ matrix.arch }}
+          AWS_LC_SYS_NO_JITTER_ENTROPY: "1"
+        run: |
+          set -euo pipefail
+          export "CFLAGS_${ARCH}_unknown_linux_musl=-fno-sanitize=undefined"
+          export "CFLAGS_${ARCH}_unknown_linux_gnu=-fno-sanitize=undefined"
+          cd core
+          cargo +1.100.0 build --release --locked --target "${ARCH}-unknown-linux-gnu"
+          cargo +1.100.0 build --release --locked --target "${ARCH}-unknown-linux-musl"
+      - name: Verify archives have no sanitizer or conflicting runtime symbols
+        timeout-minutes: 3
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          mkdir -p "out/${ARCH}-unknown-linux-gnu" "out/${ARCH}-unknown-linux-musl"
+          for env_name in gnu musl; do
+            triple="${ARCH}-unknown-linux-${env_name}"
+            src="core/target/${triple}/release/libCGotaTun.a"
+            if nm -u "$src" | grep -Eq '(__ubsan_|__asan_)'; then
+              echo "::error::${triple} archive references sanitizer symbols"
+              nm -u "$src" | grep -E '(__ubsan_|__asan_)' | sort -u
+              exit 1
+            fi
+            if ! nm -g --defined-only "$src" | grep -q ' T gotatun_tunnel_new$'; then
+              echo "::error::${triple} archive missing gotatun_tunnel_new"
+              exit 1
+            fi
+            if nm -g --defined-only "$src" | grep -Eq ' [TW] (malloc|free|_Unwind_Resume)$'; then
+              echo "::error::${triple} archive defines conflicting runtime symbols"
+              nm -g --defined-only "$src" | grep -E ' [TW] (malloc|free|_Unwind_Resume)$'
+              exit 1
+            fi
+            cp "$src" "out/${triple}/libCGotaTun.a"
+          done
+      - name: Upload architecture archives
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cgota-linux-${{ matrix.arch }}
+          path: out/**
+          if-no-files-found: error
+
+  bundle:
+    name: Bundle
+    needs: build
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the commit
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Download architecture archives
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cgota-linux-*
+          merge-multiple: true
+          path: build/core/CGotaTunLinux.artifactbundle
+      - name: Package CGotaTunLinux.artifactbundle.zip
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          out="$PWD/build/core"
+          bundle="$out/CGotaTunLinux.artifactbundle"
+          mkdir -p "$bundle/include"
+          cp core/include/CGotaTun.h "$bundle/include/CGotaTun.h"
+          printf 'module CGotaTunLinux {\n  header "CGotaTun.h"\n  export *\n}\n' >"$bundle/include/module.modulemap"
+          cat >"$bundle/info.json" <<'EOF'
+          {
+            "schemaVersion": "1.0",
+            "artifacts": {
+              "CGotaTunLinux": {
+                "type": "staticLibrary",
+                "version": "0.1.0",
+                "variants": [
+                  {
+                    "path": "x86_64-unknown-linux-gnu/libCGotaTun.a",
+                    "supportedTriples": ["x86_64-unknown-linux-gnu"],
+                    "staticLibraryMetadata": {"headerPaths": ["include"], "moduleMapPath": "include/module.modulemap"}
+                  },
+                  {
+                    "path": "x86_64-unknown-linux-musl/libCGotaTun.a",
+                    "supportedTriples": ["x86_64-unknown-linux-musl", "x86_64-swift-linux-musl"],
+                    "staticLibraryMetadata": {"headerPaths": ["include"], "moduleMapPath": "include/module.modulemap"}
+                  },
+                  {
+                    "path": "aarch64-unknown-linux-gnu/libCGotaTun.a",
+                    "supportedTriples": ["aarch64-unknown-linux-gnu"],
+                    "staticLibraryMetadata": {"headerPaths": ["include"], "moduleMapPath": "include/module.modulemap"}
+                  },
+                  {
+                    "path": "aarch64-unknown-linux-musl/libCGotaTun.a",
+                    "supportedTriples": ["aarch64-unknown-linux-musl", "aarch64-swift-linux-musl"],
+                    "staticLibraryMetadata": {"headerPaths": ["include"], "moduleMapPath": "include/module.modulemap"}
+                  }
+                ]
+              }
+            }
+          }
+          EOF
+          cd "$out"
+          zip -qr CGotaTunLinux.artifactbundle.zip CGotaTunLinux.artifactbundle
+          sha256sum CGotaTunLinux.artifactbundle.zip | cut -d' ' -f1 >"$out/linux-checksum.txt"
+          stat -c '%s' CGotaTunLinux.artifactbundle.zip >"$out/linux-size.txt"
+          echo "linux_checksum=$(cat "$out/linux-checksum.txt")"
+          echo "linux_size=$(cat "$out/linux-size.txt")"
+      - name: Upload Linux artifactbundle
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-artifactbundle
+          path: |
+            build/core/CGotaTunLinux.artifactbundle.zip
+            build/core/linux-checksum.txt
+            build/core/linux-size.txt
+          if-no-files-found: error
