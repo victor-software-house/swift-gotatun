@@ -5,4 +5,4 @@ platform = "ubuntu26.04"
 
 [tools]
 # Builds and tests the Swift package on Linux (CI). On macOS, Swift comes with Xcode.
-swift = "6.4.3"
+swift = "6.4.4"
